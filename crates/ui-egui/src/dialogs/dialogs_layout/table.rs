@@ -210,15 +210,18 @@ pub struct ParaSortForm {
 
 impl ParaSortForm {
     /// The selected paragraphs beside each other in one container; none for a caret, a selection
-    /// inside one paragraph, or a selection crossing containers (two table cells, two text boxes).
+    /// inside one paragraph, or a selection crossing containers (two table cells, two text boxes),
+    /// nor when the span holds a block `para.sort` cannot move (a table between the paragraphs).
     pub fn read(app: &WordApp) -> Option<ParaSortForm> {
         let s = &app.session;
         let (a, b) = s.sel.ordered();
         if a.story != b.story || a.path == b.path || a.path.parent() != b.path.parent() {
             return None;
         }
-        s.doc.para_at(&a)?;
-        s.doc.para_at(&b)?;
+        let blocks = s.doc.container(a.story, &a.path)?;
+        if blocks.get(a.path.last()..=b.path.last())?.iter().any(|b| b.as_para().is_none()) {
+            return None;
+        }
         Some(ParaSortForm { descending: false })
     }
 
@@ -238,7 +241,7 @@ impl WordForm for ParaSortForm {
     }
 
     fn body(&mut self, ui: &mut Ui, _cx: &mut FormCx<'_, '_>, _asks: &mut Vec<Asks>) -> bool {
-        Section::new(tl!("Order").to_string()).show(ui, |ui, _| {
+        Section::new(tl!("Sort by").to_string()).show(ui, |ui, _| {
             let mut order = if self.descending { "descending" } else { "ascending" }.to_string();
             let orders = [("ascending", tl!("Ascending")), ("descending", tl!("Descending"))];
             RadioGroup::new(tl!("Order").to_string(), Bind::bound(&mut order)).show(ui, |ui, _| {

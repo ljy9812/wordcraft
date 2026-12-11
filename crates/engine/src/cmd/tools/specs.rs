@@ -398,6 +398,6 @@ pub fn specs() -> Vec<CommandSpec> {
 /// #79: Dictation needs an OS speech service this app doesn't wrap. The button stays available so
 /// a user gets an answer instead of nothing; scripts get the same message.
 fn dictate(s: &mut crate::Session, _: &Value) -> crate::CmdResult {
-    s.status = "Dictation isn't supported on this platform.".into();
+    s.status = "Dictation is not supported on this platform.".into();
     Ok(json!({"available": false, "status": s.status.clone()}))
 }
