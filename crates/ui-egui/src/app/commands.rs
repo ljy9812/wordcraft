@@ -1258,6 +1258,7 @@ fn input_dialog_table(id: &str, params: &Value) -> Option<&'static str> {
         "table.toText" if no_settings(params) => Some("tableToText"),
         "para.tabs" if no_settings(params) => Some("tabs"),
         "para.borders" if no_settings(params) => Some("borders"),
+        "para.sort" if no_settings(params) => Some("paraSort"),
         "design.pageBorders" if no_settings(params) => Some("pageBorders"),
         _ => None,
     }

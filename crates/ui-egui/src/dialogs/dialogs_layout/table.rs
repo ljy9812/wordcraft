@@ -198,6 +198,67 @@ impl WordForm for SortForm {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Paragraph Sort
+
+/// The paragraph Sort dialog's field: the order. `para.sort` sorts the paragraphs selected beside
+/// each other in one container, so [`read`](Self::read) gives a form only for such a selection.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ParaSortForm {
+    pub descending: bool,
+}
+
+impl ParaSortForm {
+    /// The selected paragraphs beside each other in one container; none for a caret, a selection
+    /// inside one paragraph, or a selection crossing containers (two table cells, two text boxes).
+    pub fn read(app: &WordApp) -> Option<ParaSortForm> {
+        let s = &app.session;
+        let (a, b) = s.sel.ordered();
+        if a.story != b.story || a.path == b.path || a.path.parent() != b.path.parent() {
+            return None;
+        }
+        s.doc.para_at(&a)?;
+        s.doc.para_at(&b)?;
+        Some(ParaSortForm { descending: false })
+    }
+
+    /// `para.sort` parameters for OK.
+    pub fn params(&self) -> Value {
+        json!({"descending": self.descending})
+    }
+}
+
+impl WordForm for ParaSortForm {
+    fn key(&self) -> &'static str {
+        "paraSort"
+    }
+
+    fn title(&self) -> Label {
+        tl!("Sort").to_string().into()
+    }
+
+    fn body(&mut self, ui: &mut Ui, _cx: &mut FormCx<'_, '_>, _asks: &mut Vec<Asks>) -> bool {
+        Section::new(tl!("Order").to_string()).show(ui, |ui, _| {
+            let mut order = if self.descending { "descending" } else { "ascending" }.to_string();
+            let orders = [("ascending", tl!("Ascending")), ("descending", tl!("Descending"))];
+            RadioGroup::new(tl!("Order").to_string(), Bind::bound(&mut order)).show(ui, |ui, _| {
+                Stack::new().show(ui, |ui, cx| {
+                    for (at, (v, l)) in orders.iter().enumerate() {
+                        cx.labelled(ui, at, Label::from(*l), SideLabel::new().layout(FieldLayout::After), Radio::new((*v).to_string()));
+                    }
+                });
+            });
+            self.descending = order == "descending";
+        });
+        true
+    }
+
+    fn commands(&self) -> Vec<(String, Value)> {
+        vec![("para.sort".to_string(), self.params())]
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Split Cells
 
 /// The Split Cells dialog's fields. As in Word, the defaults follow the selection: twice its

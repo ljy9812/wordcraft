@@ -987,3 +987,31 @@ fn page_numbers_dialog_edits_start_at_and_updates_footer() {
     assert_eq!(h.state().session.doc.last_section.page_num_start, None, "clicking Continue overrides focused Start at blur commit");
     assert_eq!(footer_shown(h.state_mut(), 1), "2");
 }
+
+/// #62: the paragraph Sort dialog opens only for paragraphs selected beside each other in one
+/// container: two or more siblings. A caret or a partial selection inside one paragraph, and a
+/// selection crossing containers (two table cells), have nothing `para.sort` could sort.
+#[test]
+fn para_sort_form_requires_multiple_siblings() {
+    let select = |app: &mut WordApp, anchor: wordcraft_doc::Pos, focus: wordcraft_doc::Pos| {
+        app.session.sel = wordcraft_engine::Selection { anchor, focus };
+    };
+    let mut a = app();
+    select(&mut a, wordcraft_doc::Pos::body(0, 0), wordcraft_doc::Pos::body(0, 3));
+    assert!(ParaSortForm::read(&a).is_none(), "a partial selection inside one paragraph has nothing to sort");
+    select(&mut a, wordcraft_doc::Pos::body(0, 0), wordcraft_doc::Pos::body(0, 0));
+    assert!(ParaSortForm::read(&a).is_none(), "a caret has nothing to sort");
+    select(&mut a, wordcraft_doc::Pos::body(0, 0), wordcraft_doc::Pos::body(1, 0));
+    let mut f = ParaSortForm::read(&a).expect("two sibling paragraphs sort");
+    assert!(!f.descending);
+    f.descending = true;
+    assert_eq!(f.params(), json!({"descending": true}));
+
+    let mut a = table_app(2, &["A", "B", "C", "D"]);
+    a.run(
+        "select.range",
+        json!({"anchor": {"story": "body", "path": [0, 0, 0, 0], "off": 0}, "focus": {"story": "body", "path": [0, 1, 0, 0], "off": 0}}),
+    )
+    .unwrap();
+    assert!(ParaSortForm::read(&a).is_none(), "paragraphs in different cells have no one container to sort");
+}
