@@ -3504,3 +3504,14 @@ fn language_document_scope_is_refused_under_protection() {
         assert!(s.prefs.detect_language, "{mode}: the detect preference is untouched");
     }
 }
+
+/// #79: Dictate is a registered command that reports the platform has no dictation service,
+/// instead of failing as an unknown command.
+#[test]
+fn dictate_spec_reports_unavailable() {
+    let mut s = Session::new(Document::from_text("Text"));
+    let r = s.run("tools.dictate", &json!({})).unwrap();
+    assert_eq!(r["available"], false);
+    let status = s.status.to_ascii_lowercase();
+    assert!(status.contains("dictation") && status.contains("not supported"), "Dictate's status says why: {}", s.status);
+}

@@ -38,6 +38,7 @@ pub fn specs() -> Vec<CommandSpec> {
         })
         .params(r#"{"name"?: string} (call again to stop)"#)
         .pure(),
+        CommandSpec::new("tools.dictate", "Dictate", "Home › Voice", dictate).pure(),
         CommandSpec::new("tools.macros", "Macros", "View › Macros", macros)
             .key("Alt+F8")
             .params(r#"{"run"?: name, "define"?: {"name": string, "steps": [{"command", "params"}]}, "delete"?: name}"#)
@@ -392,4 +393,11 @@ pub fn specs() -> Vec<CommandSpec> {
         })
         .pure(),
     ]
+}
+
+/// #79: Dictation needs an OS speech service this app doesn't wrap. The button stays available so
+/// a user gets an answer instead of nothing; scripts get the same message.
+fn dictate(s: &mut crate::Session, _: &Value) -> crate::CmdResult {
+    s.status = "Dictation isn't supported on this platform.".into();
+    Ok(json!({"available": false, "status": s.status.clone()}))
 }
