@@ -972,14 +972,22 @@ fn painter_pick(s: &mut Session) {
 }
 
 fn painter(s: &mut Session, v: &Value) -> CmdResult {
+    // `sticky` arms the brush for repeated use (a double-click on the ribbon button) and keeps it
+    // armed when it already is one; without it the command is the button's toggle.
+    if p::bool(v, "sticky").unwrap_or(false) {
+        if s.painter.is_none() {
+            painter_pick(s);
+        }
+        if let Some((_, _, sticky)) = s.painter.as_mut() {
+            *sticky = true;
+        }
+        return Ok(json!({"active": true}));
+    }
     if s.painter.is_some() {
         s.painter = None;
         return Ok(json!({"active": false}));
     }
     painter_pick(s);
-    if let Some((_, _, sticky)) = s.painter.as_mut() {
-        *sticky = p::bool(v, "sticky").unwrap_or(false);
-    }
     Ok(json!({"active": true}))
 }
 

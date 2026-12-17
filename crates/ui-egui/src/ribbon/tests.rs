@@ -102,6 +102,42 @@ fn double_click_on_format_painter_makes_it_sticky() {
     assert!(matches!(app.session.painter, Some((_, _, true))), "the double-click leaves it sticky");
 }
 
+/// The ribbon button itself: two quick clicks leave the painter sticky and armed, with nothing
+/// the command runtime replays later turning it off again.
+#[test]
+fn a_double_click_on_the_ribbon_format_painter_button_keeps_it_sticky() {
+    let mut app = WordApp::new(Session::new(wordcraft_doc::Document::from_text("Text")), crate::Services::default());
+    app.ui.language = "en".into();
+    app.run("ui.tab", json!({"tab": "Home"})).unwrap();
+    // The two presses of a double-click fall within the framework's 0.3 s click run; the default
+    // kittest step (0.25 s) leaves a frame between them and would count two single clicks.
+    let mut h = crate::test_harness::builder().with_size(vec2(2560.0, 900.0)).with_step_dt(0.05).build_ui_state(
+        |ui, app: &mut WordApp| {
+            let ctx = ui.ctx().clone();
+            app.logic(&ctx);
+            app.ui(ui);
+        },
+        app,
+    );
+    crate::test_harness::cjk_stand_in(&h.ctx);
+    crate::test_harness::frames(&mut h, 4);
+    let node = h.query_all(By::new().role(egui::accesskit::Role::Button).label("Format")).next().unwrap_or_else(|| panic!("a button named Format"));
+    let at = node.rect().center();
+    let pointer = |pos, pressed| egui::Event::PointerButton { pos, pressed, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE };
+    h.event(egui::Event::PointerMoved(at));
+    crate::test_harness::frames(&mut h, 1);
+    for _ in 0..2 {
+        h.event(pointer(at, true));
+        crate::test_harness::frames(&mut h, 1);
+        h.event(pointer(at, false));
+        crate::test_harness::frames(&mut h, 1);
+    }
+    assert!(matches!(h.state().session.painter, Some((_, _, true))), "the double-click leaves the painter on across uses");
+    // The commands a click fires run at the head of the following frame; the sticky brush outlives them.
+    crate::test_harness::frames(&mut h, 4);
+    assert!(matches!(h.state().session.painter, Some((_, _, true))), "and stays on once the paused clicks run");
+}
+
 /// A 1440 pt window shows the Home tab's Paragraph group whole, not collapsed into one button: its font box and
 /// size box are a ribbon's short fields and its buttons sit flat and close.
 #[test]

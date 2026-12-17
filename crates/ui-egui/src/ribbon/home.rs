@@ -165,28 +165,28 @@ fn ribbon_group(key: &'static str, title: &str, icon: &'static str, launcher: Op
 
 /// The Format Painter button. A click arms it for one use (outlined); a double-click keeps
 /// it on across several uses (selected look), like Word. Esc or another click turns it off.
+/// The click is run here rather than through a button command because the command runtime
+/// replays a command button's activation a frame later: a double-click's two clicks would
+/// then toggle the sticky painter straight back off.
 fn format_painter_button(ui: &mut Ui, app: &mut WordApp) {
     let sticky = matches!(app.session.painter, Some((_, _, true)));
     let armed = app.session.painter.is_some();
-    let mut button = Button::command(CommandRef::with_params("edit.formatPainter", json!({})))
-        .icon(IconId::new("painter"))
-        .label(tl!("Format").to_string())
-        .tooltip(tl!("Format Painter").to_string())
-        .selected(sticky);
+    let mut button = Button::new(tl!("Format").to_string()).icon(IconId::new("painter")).tooltip(tl!("Format Painter").to_string()).selected(sticky);
     if armed && !sticky {
         button = button.variant(Variant::look(Emphasis::Outline, Tone::Accent));
     }
-    if button.show(ui).clicks == 2 {
-        painter_double_click(app);
+    let clicks = button.show(ui).clicks;
+    if clicks == 1 {
+        let _ = app.run("edit.formatPainter", json!({}));
+    } else if clicks >= 2 {
+        // A double-click arms the painter sticky in one step, whether or not the first click already armed it.
+        let _ = app.run("edit.formatPainter", json!({"sticky": true}));
     }
 }
 
-/// A double-click fires `clicked()` twice, so by now the painter has been armed and disarmed again.
-/// Arm it once more, this time sticky.
+/// What the double-click of the Format Painter button does once the two clicks of the pair have
+/// been reported: arm the painter sticky, or keep an already sticky brush on.
 pub(super) fn painter_double_click(app: &mut WordApp) {
-    if app.session.painter.is_some() {
-        let _ = app.run("edit.formatPainter", json!({}));
-    }
     let _ = app.run("edit.formatPainter", json!({"sticky": true}));
 }
 
