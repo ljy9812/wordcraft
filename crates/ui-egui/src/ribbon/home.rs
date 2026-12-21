@@ -163,17 +163,26 @@ fn ribbon_group(key: &'static str, title: &str, icon: &'static str, launcher: Op
     }
 }
 
-/// The Format Painter button's clicks that are still waiting for an activation: stored in egui's
-/// memory between passes.
+/// The longest frame interval the double-click window widens by, in seconds. A frame slower than
+/// this widens it by this much, so a long idle gap between two clicks never reads as one
+/// double-click.
+const MAX_FRAME_LAG: f64 = 0.5;
+
+/// The Format Painter button's clicks that are still waiting for an activation, or whose click run
+/// is being tracked: stored in egui's memory between passes.
 #[derive(Clone, Copy, Default)]
 struct PainterPresses {
-    /// A press landed on the button, and the click it starts has not been reported yet.
-    press: bool,
-    /// The touch layer reports a double tap as two presses and one release: the release arrives
-    /// after the second press, so it activates the first press alone (the press machine ignores a
-    /// press while one is open). The double tap has already made the painter sticky by then, so
-    /// that late first-click activation is dropped rather than toggling it off again.
-    drop_activation: bool,
+    /// The press that opened the click run being tracked: where it landed, its pass time and the
+    /// modifiers held. A press that follows within the widened double-click window continues it.
+    run: Option<(egui::Pos2, f64, craft::keymap::Mods)>,
+    /// The run already made the painter sticky as a double-click: the activations its presses still
+    /// owe are dropped rather than toggling the sticky painter off again. A touch layer reports a
+    /// double tap as two presses and one release: the release arrives after the second press, so it
+    /// activates the first press alone (the press machine ignores a press while one is open).
+    sticky_run: bool,
+    /// The pass time the button was last drawn at, and the last frame interval measured from it.
+    last_time: Option<f64>,
+    frame_dt: f64,
 }
 
 /// The Format Painter button. A click arms it for one use (outlined); a double-click keeps
@@ -184,56 +193,89 @@ struct PainterPresses {
 ///
 /// A double-click is read from the pass's own press count ([`PointerFrame::press`]) rather than
 /// the button's activation: a touch layer may send both presses before the release, and then the
-/// button only ever activates the first press (see [`PainterPresses::drop_activation`]).
+/// button only ever activates the first press (see [`PainterPresses::sticky_run`]).
+///
+/// The framework counts the clicks of a run on the pass time, which advances once a frame: on a
+/// slow frame (the debug build on a device can take a few hundred milliseconds a frame) the two
+/// presses of a double-click land in passes further apart than the click run, and the second
+/// press counts as a fresh click. A press that follows the run's first within the click run plus
+/// the last frame interval is therefore also read as the double-click.
 ///
 /// [`PointerFrame::press`]: craft::ui::runtime::pointer::PointerFrame::press
 fn format_painter_button(ui: &mut Ui, app: &mut WordApp) {
     let sticky = matches!(app.session.painter, Some((_, _, true)));
     let armed = app.session.painter.is_some();
-    let mut button = Button::new(tl!("Format").to_string()).icon(IconId::new("painter")).tooltip(tl!("Format Painter").to_string()).selected(sticky);
-    if sticky {
-        // A plain button paints no look for its selected state; the accent face is the on look.
-        button = button.variant(Variant::look(Emphasis::Soft, Tone::Accent));
-    } else if armed {
-        button = button.variant(Variant::look(Emphasis::Outline, Tone::Accent));
-    }
-    let out = button.show(ui);
+    let frame = craft::ui::runtime::pointer::frame(ui.ctx());
+    // A plain Button paints no look for its selected state, and the Button style does not list the
+    // accent's soft variant, so a variant it does not list falls back to its default: the
+    // ToggleButton's on look is the accent face the sticky brush shows. A one-shot armed brush
+    // shows as the accent outline on the plain button.
+    let (rect, clicks, held) = if sticky {
+        let out = ToggleButton::new(tl!("Format").to_string(), Bind::given(true))
+            .icon(IconId::new("painter"))
+            .tooltip(tl!("Format Painter").to_string())
+            .show(ui);
+        (out.response.rect, out.clicks, frame.buttons.contains(craft::behavior::Buttons::PRIMARY))
+    } else {
+        let mut button = Button::new(tl!("Format").to_string()).icon(IconId::new("painter")).tooltip(tl!("Format Painter").to_string());
+        if armed {
+            button = button.variant(Variant::look(Emphasis::Outline, Tone::Accent));
+        }
+        let out = button.show(ui);
+        (out.response.rect, out.clicks, out.held)
+    };
     let ctx = ui.ctx().clone();
     let id = egui::Id::unique("wordcraft.format_painter_presses");
     let mut presses = ctx.data(|d| d.get_temp::<PainterPresses>(id)).unwrap_or_default();
-    let press = craft::ui::runtime::pointer::frame(&ctx)
-        .press
-        .filter(|p| p.button == craft::behavior::PointerButton::Primary && out.response.rect.contains(p.origin));
-    let mut started = false;
-    match press {
-        Some(p) if p.clicks >= 2 => {
-            // The second (or later) press of the click run is the double-click: it alone decides.
-            presses.drop_activation = presses.press;
-            presses.press = false;
-            painter_double_click(app);
-        }
-        Some(_) => {
-            presses.press = true;
-            started = true;
-        }
-        None => {}
+    let now = ctx.input(|i| i.time);
+    if let Some(last) = presses.last_time
+        && now > last
+    {
+        presses.frame_dt = (now - last).min(MAX_FRAME_LAG);
     }
-    let clicks = out.clicks;
-    if clicks == 1 {
-        let drop = std::mem::take(&mut presses.drop_activation);
-        if !started {
-            // The press this activation belongs to has just been reported; one that started in
-            // this pass is still waiting for its own release.
-            presses.press = false;
+    presses.last_time = Some(now);
+    let window = craft::behavior::press::MULTI_CLICK_TIME + presses.frame_dt;
+    let press_mods = frame.press_mods.unwrap_or(frame.mods);
+    let slop = frame.slop;
+    // A press dragged past slop is no click, and the next press starts a new run.
+    if let (Some((origin, ..)), Some(pos)) = (presses.run, frame.pos)
+        && frame.buttons.contains(craft::behavior::Buttons::PRIMARY)
+        && origin.distance(pos) > slop
+    {
+        presses.run = None;
+    }
+    let press = frame.press.filter(|p| p.button == craft::behavior::PointerButton::Primary && rect.contains(p.origin));
+    let mut double_press = false;
+    if let Some(p) = press {
+        let continues_run = presses
+            .run
+            .is_some_and(|(origin, time, mods)| mods == press_mods && p.time >= time && p.time - time <= window && origin.distance(p.origin) <= slop);
+        if p.clicks >= 2 || continues_run {
+            // The second (or later) press of the run is the double-click: it alone decides.
+            double_press = true;
+            presses.sticky_run = true;
+            presses.run = None;
+            painter_double_click(app);
+        } else {
+            presses.run = Some((p.origin, p.time, press_mods));
+            if clicks == 0 {
+                presses.sticky_run = false;
+            }
         }
-        if !drop {
+    }
+    if clicks > 0 {
+        if presses.sticky_run {
+            // An activation owed by the run that already made the painter sticky: drop it, and keep
+            // dropping while the run's presses are still coming (the double press or a press open).
+            presses.sticky_run = double_press || held;
+        } else if clicks >= 2 {
+            // A double-click reported as such on its release: arm the painter sticky in one step,
+            // whether or not the first click already armed it.
+            painter_double_click(app);
+            presses.sticky_run = held;
+        } else {
             let _ = app.run("edit.formatPainter", json!({}));
         }
-    } else if clicks >= 2 {
-        // A double-click reported as such on its release: arm the painter sticky in one step,
-        // whether or not the first click already armed it.
-        presses.drop_activation = false;
-        painter_double_click(app);
     }
     ctx.data_mut(|d| d.insert_temp(id, presses));
 }
